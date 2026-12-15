@@ -5,6 +5,17 @@
         preventClicks: true
     });
 
+    // The renderer only answers the editor: forward the signature Storyblok put on this iframe's URL.
+    function previewToken() {
+        const params = new URLSearchParams(window.location.search);
+
+        return {
+            space_id: params.get('_storyblok_tk[space_id]'),
+            timestamp: params.get('_storyblok_tk[timestamp]'),
+            token: params.get('_storyblok_tk[token]')
+        };
+    }
+
     function isStoryblokComment(node) {
         if (node.textContent.includes('#storyblok#')) {
             return NodeFilter.FILTER_ACCEPT;
@@ -50,7 +61,8 @@
                 },
                 body: JSON.stringify({
                     story,
-                    _storyblok: story.id
+                    _storyblok: story.id,
+                    _storyblok_tk: previewToken()
                 })
             });
             const response = await request.json();

@@ -12,24 +12,33 @@ class Story implements ItemProviderInterface
 {
     const STORIES_PER_PAGE = 100;
 
+    /**
+     * @param string[] $components Story content types listed in the sitemap (di.xml `components`)
+     */
     public function __construct(
         private readonly ConfigReaderInterface $configReader,
         private readonly SitemapItemInterfaceFactory $itemFactory,
         private readonly ClientFactory $clientFactory,
         private readonly StoreManagerInterface $storeManager,
-        private readonly Config $config
+        private readonly Config $config,
+        private readonly StoryExclusion $storyExclusion,
+        private readonly array $components = ['page']
     ) {}
 
     public function getItems($storeId)
     {
         $stories = [];
         $page = 1;
+        // A client per call: the sitemap cron generates every store in one process, under that store's emulation.
+        $client = $this->clientFactory->create();
 
         do {
-            $response = $this->getStories($page);
+            $response = $this->getStories($client, $page);
             $stories = array_merge($stories, $response->getBody()['stories']);
-            $totalPages = ($response->getHeaders() && isset($response->getHeaders()['Total']))
-                ? ceil($response->getHeaders()['Total'][0] / self::STORIES_PER_PAGE)
+            // Storyblok sends the header lowercase (`total`).
+            $headers = array_change_key_case((array) $response->getHeaders(), CASE_LOWER);
+            $totalPages = isset($headers['total'][0])
+                ? ceil($headers['total'][0] / self::STORIES_PER_PAGE)
                 : 1;
         } while (++$page <= $totalPages);
 
@@ -47,13 +56,7 @@ class Story implements ItemProviderInterface
             );
         }
 
-        // Filter out pages with no_index or no_follow
-        $stories = array_filter($stories, function ($item) {
-            $noIndex = array_key_exists('no_index', $item['content']) && $item['content']['no_index'];
-            $noFollow = array_key_exists('no_follow', $item['content']) && $item['content']['no_follow'];
-
-            return !($noIndex || $noFollow);
-        });
+        $stories = array_filter($stories, fn (array $item): bool => !$this->storyExclusion->isExcluded($item));
 
         $items = array_map(
             function ($item) use ($storeId, $language, $slugPrefix) {
@@ -78,25 +81,14 @@ class Story implements ItemProviderInterface
         return $items;
     }
 
-    private function getStories(int $page = 1): \Storyblok\Client
+    private function getStories(\Storyblok\Client $client, int $page = 1): \Storyblok\Client
     {
-        $response = $this->getClient()->getStories([
+        $response = $client->getStories([
             'page' => $page,
             'per_page' => self::STORIES_PER_PAGE,
-            'filter_query[component][like]' => 'page'
+            'filter_query[component][in]' => implode(',', $this->components)
         ]);
 
         return $response;
-    }
-
-    private function getClient(): \Storyblok\Client
-    {
-        static $storyblokClient;
-
-        if (!$storyblokClient) {
-            $storyblokClient = $this->clientFactory->create();
-        }
-
-        return $storyblokClient;
     }
 }

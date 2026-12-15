@@ -5,7 +5,6 @@ use PHPUnit\Framework\TestCase;
 use MediaLounge\Storyblok\App\Cache\State;
 use Magento\Framework\App\DeploymentConfig;
 use PHPUnit\Framework\MockObject\MockObject;
-use Magento\Framework\Serialize\Serializer\Json;
 use Magento\Framework\App\DeploymentConfig\Writer;
 use Magento\Framework\App\Cache\Type as CacheType;
 use Magento\Framework\App\Request\Http as Request;
@@ -18,11 +17,6 @@ class StateTest extends TestCase
      * @var State
      */
     private $state;
-
-    /**
-     * @var Json|MockObject
-     */
-    private $jsonMock;
 
     /**
      * @var Request|MockObject
@@ -51,9 +45,6 @@ class StateTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->jsonMock = $this->getMockBuilder(Json::class)
-            ->disableOriginalConstructor()
-            ->getMock();
         $this->writerMock = $this->getMockBuilder(Writer::class)
             ->disableOriginalConstructor()
             ->getMock();
@@ -75,17 +66,11 @@ class StateTest extends TestCase
     {
         $this->requestMock
             ->expects($this->atLeastOnce())
-            ->method('getContent')
-            ->willReturn(false);
-
-        $this->requestMock
-            ->expects($this->atLeastOnce())
             ->method('getParam')
             ->with('_storyblok')
             ->willReturn(false);
 
         $this->state = $this->objectManagerHelper->getObject(State::class, [
-            'json' => $this->jsonMock,
             'request' => $this->requestMock,
             'config' => $this->deploymentConfigMock,
             'writer' => $this->writerMock
@@ -102,17 +87,11 @@ class StateTest extends TestCase
 
         $this->requestMock
             ->expects($this->atLeastOnce())
-            ->method('getContent')
-            ->willReturn(false);
-
-        $this->requestMock
-            ->expects($this->atLeastOnce())
             ->method('getParam')
             ->with('_storyblok')
             ->willReturn($storyId);
 
         $this->state = $this->objectManagerHelper->getObject(State::class, [
-            'json' => $this->jsonMock,
             'request' => $this->requestMock,
             'config' => $this->deploymentConfigMock,
             'writer' => $this->writerMock
@@ -123,37 +102,22 @@ class StateTest extends TestCase
         }
     }
 
-    public function testCacheIsDisabledInStoryblokOnAjaxRequests()
+    public function testStoryblokInAJsonBodyDoesNotDisableTheCache()
     {
-        $fixtureStory = file_get_contents(__DIR__ . '../../../_files/story_with_blocks.json');
-        $fixtureStoryArray = require __DIR__ . '../../../_files/story_with_blocks.php';
-
-        $this->requestMock
-            ->expects($this->atLeastOnce())
-            ->method('getContent')
-            ->willReturn($fixtureStory);
-
-        $this->requestMock
-            ->expects($this->atLeastOnce())
-            ->method('getHeader')
-            ->with('Content-Type')
-            ->willReturn('application/json');
-
-        $this->jsonMock
-            ->expects($this->atLeastOnce())
-            ->method('unserialize')
-            ->with($fixtureStory)
-            ->willReturn($fixtureStoryArray);
+        // Any visitor could post `_storyblok` to any page; only the query param (the editor's iframe) counts.
+        $this->requestMock->method('getContent')
+            ->willReturn(file_get_contents(__DIR__ . '/../../_files/story_with_blocks.json'));
+        $this->requestMock->method('getHeader')->with('Content-Type')->willReturn('application/json');
+        $this->requestMock->method('getParam')->with('_storyblok')->willReturn(null);
 
         $this->state = $this->objectManagerHelper->getObject(State::class, [
-            'json' => $this->jsonMock,
             'request' => $this->requestMock,
             'config' => $this->deploymentConfigMock,
             'writer' => $this->writerMock
         ]);
 
         foreach ($this->cacheTypes as $cacheType) {
-            $this->assertFalse($this->state->isEnabled($cacheType));
+            $this->assertTrue($this->state->isEnabled($cacheType));
         }
     }
 }

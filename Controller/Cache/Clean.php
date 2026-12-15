@@ -2,18 +2,14 @@
 
 namespace MediaLounge\Storyblok\Controller\Cache;
 
-use Magento\Store\Model\ScopeInterface;
 use Magento\Framework\App\Action\Action;
 use Magento\Framework\App\Action\Context;
-use Magento\Framework\App\CacheInterface;
-use Magento\Framework\App\Cache\TypeListInterface;
-use Magento\Framework\App\RequestInterface;
-use Magento\Store\Model\StoreManagerInterface;
+use Magento\Framework\App\Request\Http as HttpRequest;
 use Magento\Framework\Serialize\Serializer\Json;
 use Magento\Framework\Controller\ResultInterface;
 use Magento\Framework\Controller\Result\JsonFactory;
-use Magento\PageCache\Model\Cache\Type as CacheType;
 use Magento\Framework\App\Action\HttpPostActionInterface;
+use MediaLounge\Storyblok\Model\Cache\StoryCachePurger;
 use MediaLounge\Storyblok\Model\Config;
 
 class Clean extends Action implements HttpPostActionInterface
@@ -24,29 +20,14 @@ class Clean extends Action implements HttpPostActionInterface
     private $resultJsonFactory;
 
     /**
-     * @var CacheInterface
-     */
-    private $cacheInterface;
-
-    /**
-     * @var CacheType
-     */
-    private $cacheType;
-
-    /**
      * @var Json
      */
     private $json;
 
     /**
-     * @var StoreManagerInterface
+     * @var StoryCachePurger
      */
-    private $storeManager;
-
-    /**
-     * @var TypeListInterface
-     */
-    private $cacheTypeList;
+    private $storyCachePurger;
 
     /**
      * @var Config
@@ -56,46 +37,40 @@ class Clean extends Action implements HttpPostActionInterface
     public function __construct(
         Context $context,
         JsonFactory $resultJsonFactory,
-        CacheInterface $cacheInterface,
-        CacheType $cacheType,
         Json $json,
-        StoreManagerInterface $storeManager,
-        TypeListInterface $cacheTypeList,
+        StoryCachePurger $storyCachePurger,
         Config $config
     ) {
         parent::__construct($context);
 
         $this->resultJsonFactory = $resultJsonFactory;
-        $this->cacheInterface = $cacheInterface;
-        $this->cacheType = $cacheType;
         $this->json = $json;
-        $this->storeManager = $storeManager;
-        $this->cacheTypeList = $cacheTypeList;
+        $this->storyCachePurger = $storyCachePurger;
         $this->config = $config;
     }
 
     public function execute(): ResultInterface
     {
         $success = false;
-        $postContent = $this->json->unserialize($this->getRequest()->getContent());
+        /** @var HttpRequest $request */
+        $request = $this->getRequest();
+        $postContent = $this->json->unserialize($request->getContent());
 
-        if (!$this->config->isWebhookSignatureValidationEnabled() || $this->isSignatureValid($this->getRequest())) {
+        if (!$this->config->isWebhookSignatureValidationEnabled() || $this->isSignatureValid($request)) {
             if (isset($postContent['story_id'])) {
-                preg_match('#\((.*?)\)#', $postContent['text'], $slug);
+                // The webhook names the story's full slug in brackets: "… published the Story Title (full/slug)"
+                preg_match('#\((.*?)\)#', (string) ($postContent['text'] ?? ''), $slug);
 
-                $tags = [
-                    "storyblok_slug_{$slug[1]}",
-                    "storyblok_{$postContent['story_id']}"
-                ];
-                $this->cacheInterface->clean($tags);
-                $this->cacheType->clean(\Zend_Cache::CLEANING_MODE_MATCHING_ANY_TAG, $tags);
-
+                $this->storyCachePurger->purge(
+                    [$postContent['story_id']],
+                    isset($slug[1]) && $slug[1] !== '' ? [$slug[1]] : []
+                );
                 $success = true;
             } elseif (
                 isset($postContent['action']) &&
                 $postContent['action'] === 'release_merged'
             ) {
-                $this->cleanPageCache();
+                $this->storyCachePurger->purgeAll();
                 $success = true;
             }
         }
@@ -107,28 +82,23 @@ class Clean extends Action implements HttpPostActionInterface
     }
 
     /**
-     * Clean page cache
-     */
-    private function cleanPageCache()
-    {
-        $types = ['layout', 'full_page', 'block_html'];
-
-        foreach ($types as $type) {
-            $this->cacheTypeList->cleanType($type);
-        }
-    }
-
-    /**
      * Verify that the request is actually coming from Storyblok
      */
-    private function isSignatureValid(RequestInterface $request): bool
+    private function isSignatureValid(HttpRequest $request): bool
     {
-        $signature = hash_hmac('sha1', $request->getContent(), $this->config->webhookSecret());
-        $webhookSignature = $request
-            ->getHeaders()
-            ->get('Webhook-Signature')
-            ->getFieldValue();
+        $secret = $this->config->webhookSecret();
+        // With no secret configured the HMAC key is public, so anyone could sign a request.
+        if ($secret === '') {
+            return false;
+        }
 
-        return $signature === $webhookSignature;
+        $signature = hash_hmac('sha1', $request->getContent(), $secret);
+        // An unsigned request has no header: getHeader() answers false, which must be a refusal, not a 500.
+        $header = $request->getHeader('Webhook-Signature');
+        if (!is_string($header)) {
+            return false;
+        }
+
+        return hash_equals($signature, $header);
     }
 }

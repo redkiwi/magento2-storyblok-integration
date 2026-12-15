@@ -7,6 +7,7 @@ use Magento\Framework\View\Element\AbstractBlock;
 use MediaLounge\Storyblok\Block\Container\Element;
 use Magento\Framework\DataObject\IdentityInterface;
 use Magento\Framework\View\Element\Template\Context;
+use MediaLounge\Storyblok\Model\Cache\StoryCachePurger;
 use MediaLounge\Storyblok\Model\StoryRepository;
 use MediaLounge\Storyblok\Model\SpaceHashProvider;
 use Psr\Log\LoggerInterface;
@@ -44,10 +45,11 @@ class Container extends \Magento\Framework\View\Element\Template implements Iden
 
     public function getIdentities(): array
     {
+        // The bare tag lets a merged release, which does not list its stories, purge every story at once.
         if (!empty($this->getSlug())) {
-            return ["storyblok_slug_{$this->getSlug()}"];
+            return ["storyblok_slug_{$this->getSlug()}", StoryCachePurger::TAG];
         } elseif (!empty($this->getData('story')['id'])) {
-            return ["storyblok_{$this->getData('story')['id']}"];
+            return ["storyblok_{$this->getData('story')['id']}", StoryCachePurger::TAG];
         }
 
         return [];
@@ -85,6 +87,15 @@ class Container extends \Magento\Framework\View\Element\Template implements Iden
 
     private function createBlockFromData(array $blockData): ?Element
     {
+        // The component name comes from story data (request input on the live-preview route): a name like
+        // "../Magento_Theme::html/x" would resolve a template outside story/.
+        $component = $blockData['component'] ?? null;
+        if (!is_string($component) || !preg_match('/^[A-Za-z0-9_-]+$/', $component)) {
+            $this->logger->warning('Storyblok component name rejected', ['component' => $component]);
+
+            return null;
+        }
+
         $block = $this->getLayout()
             ->createBlock(
                 Element::class,
@@ -94,7 +105,7 @@ class Container extends \Magento\Framework\View\Element\Template implements Iden
             )
             ->setData($blockData);
 
-        $templateName = "MediaLounge_Storyblok::story/{$blockData['component']}.phtml";
+        $templateName = "MediaLounge_Storyblok::story/{$component}.phtml";
         $templatePath = $this->viewFileSystem->getTemplateFileName($templateName);
 
         if ($templatePath) {

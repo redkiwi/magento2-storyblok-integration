@@ -60,7 +60,9 @@ class StoryRepository
                 'code' => $e->getCode()
             ]);
 
-            if (!$bypassCache) {
+            // Only a real 404 is a missing story: the client reports a timeout, DNS failure or rate limit as an
+            // ApiException too, and caching that would turn a page into a 404 until the entry expires.
+            if (!$bypassCache && $e->getCode() === 404) {
                 $this->saveNotFound($slug, $identifier);
             }
 

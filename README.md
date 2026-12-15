@@ -75,6 +75,36 @@ The storefront endpoints of this module are public, so each one only trusts what
   tokens (`Model\SpaceIds`, resolved via `/v2/cdn/spaces/me`, cached a week per token, failures uncached),
   and dot segments, backslashes and encoded `.` `/` `\` are refused first — the HTTP client resolves
   `f/{ours}/../../f/{theirs}/x.svg` before fetching. A refused path is a 404 and logs *Invalid encoded path*.
+- **The publish webhook refuses what it cannot verify.** With signature validation on, an empty
+  *Webhook Secret* refuses every request (an empty HMAC key is public), a request without a
+  `Webhook-Signature` header is refused instead of failing with a 500, and the signature is compared with
+  `hash_equals()`.
+- **Only the query param `_storyblok` switches the caches off.** `App\Cache\State` no longer honours a
+  `_storyblok` in a JSON POST body, which any visitor could send to any page; the live preview opts out of the
+  block cache itself (see above).
+- **Story components render only templates under `story/`.** `Block\Container` refuses a component name that
+  is not a flat `[A-Za-z0-9_-]+` (logged as *Storyblok component name rejected*), so the live-preview render
+  cannot reach `../Magento_Theme::html/…`. The editor's bridge (`view/frontend/web/js/config.js`, `hyva/config.js`)
+  forwards the `_storyblok_tk` signature from its iframe URL, so a project can verify the preview request.
+
+## Cache invalidation
+
+The publish webhook (`POST /storyblok/cache/clean`) purges by tag through `Model\Cache\StoryCachePurger`:
+
+- **Story published:** the tags `storyblok_<story id>` and `storyblok_slug_<full slug>` are cleaned in the
+  Magento cache (container HTML in `block_html`) and dispatched as `clean_cache_by_tags`, which purges the pages
+  carrying them in Varnish or the built-in page cache. Other pages stay cached.
+- **Release merged:** the payload does not list its stories, so the bare `storyblok` tag is purged, which every
+  `Block\Container` carries: every page showing a story, not the whole site.
+
+Never purge through `Magento\PageCache\Model\Cache\Type::clean()` or `TypeListInterface::cleanType('full_page')`:
+whatever tags they are given, they dispatch `adminhtml_cache_refresh_type`, which bans the whole Varnish cache.
+
+## Sitemap
+
+`Model\ItemProvider\Story` lists the stories whose content type is in its `components` argument (default
+`page`; set more in a project's `di.xml`). `Model\ItemProvider\StoryExclusion::isExcluded()` leaves out stories
+with `no_index` or `no_follow`; a project can add rules with an `afterIsExcluded` plugin.
 
 ## Videos
 

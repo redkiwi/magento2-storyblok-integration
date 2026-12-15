@@ -10,6 +10,9 @@
     <type name="MediaLounge\Storyblok\Model\ItemProvider\Story">
         <arguments>
             <argument name="configReader" xsi:type="object">MediaLounge\Storyblok\Model\ItemProvider\StoryConfigReader</argument>
+            <argument name="components" xsi:type="array">
+                <item name="page" xsi:type="string">page</item>
+            </argument>
         </arguments>
     </type>
 </config>
