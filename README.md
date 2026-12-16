@@ -92,10 +92,12 @@ The storefront endpoints of this module are public, so each one only trusts what
 The publish webhook (`POST /storyblok/cache/clean`) purges by tag through `Model\Cache\StoryCachePurger`:
 
 - **Story published:** the tags `storyblok_<story id>` and `storyblok_slug_<full slug>` are cleaned in the
-  Magento cache (container HTML in `block_html`) and dispatched as `clean_cache_by_tags`, which purges the pages
-  carrying them in Varnish or the built-in page cache. Other pages stay cached.
+  Magento cache (story data, and container HTML in `block_html`) and dispatched as `clean_cache_by_tags`, which
+  purges the pages carrying them in Varnish or the built-in page cache. Other pages stay cached. A container given
+  only a slug (the homepage, a CMS widget) is tagged with the full slug, store prefix included
+  (`storyblok_slug_nl/home`).
 - **Release merged:** the payload does not list its stories, so the bare `storyblok` tag is purged, which every
-  `Block\Container` carries: every page showing a story, not the whole site.
+  `Block\Container` and all cached story data carry: every page showing a story, not the whole site.
 
 Never purge through `Magento\PageCache\Model\Cache\Type::clean()` or `TypeListInterface::cleanType('full_page')`:
 whatever tags they are given, they dispatch `adminhtml_cache_refresh_type`, which bans the whole Varnish cache.

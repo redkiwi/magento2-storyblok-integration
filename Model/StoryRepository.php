@@ -7,6 +7,7 @@ namespace MediaLounge\Storyblok\Model;
 use Storyblok\ApiException;
 use Magento\Framework\App\CacheInterface;
 use Magento\Framework\Serialize\SerializerInterface;
+use MediaLounge\Storyblok\Model\Cache\StoryCachePurger;
 use Psr\Log\LoggerInterface;
 
 class StoryRepository
@@ -28,10 +29,18 @@ class StoryRepository
         $this->storyblokClient = $this->clientFactory->create();
     }
 
+    /**
+     * The slug as Storyblok knows it, store prefix included: the one stories are fetched, tagged and purged by.
+     */
+    public function fullSlug(string $slug, ?string $storeCode = null): string
+    {
+        return ($this->prefixSlug)($slug, $storeCode);
+    }
+
     public function getStoryBySlug(string $slug, bool $bypassCache = false, ?string $storeCode = null): array
     {
         $spaceHash = $this->spaceHashProvider->getHash();
-        $slug = ($this->prefixSlug)($slug, $storeCode);
+        $slug = $this->fullSlug($slug, $storeCode);
         $language = $this->config->language($storeCode);
         $identifier = "{$spaceHash}_{$slug}_{$language}";
 
@@ -55,10 +64,8 @@ class StoryRepository
 
             return $responseData['story'] ?? [];
         } catch (ApiException $e) {
-            $this->logger->info("Storyblok API error for slug: {$slug}", [
-                'exception' => $e->getMessage(),
-                'code' => $e->getCode()
-            ]);
+            // Not the message: it holds the request URL, API token included.
+            $this->logger->info("Storyblok API error for slug: {$slug}", ['code' => $e->getCode()]);
 
             // Only a real 404 is a missing story: the client reports a timeout, DNS failure or rate limit as an
             // ApiException too, and caching that would turn a page into a 404 until the entry expires.
@@ -79,7 +86,8 @@ class StoryRepository
 
         if (!$bypassCache && !empty($responseBody['story'])) {
             $this->cache->save($data, $identifier, [
-                "storyblok_{$responseBody['story']['id']}"
+                "storyblok_{$responseBody['story']['id']}",
+                StoryCachePurger::TAG
             ]);
         } elseif (!$bypassCache) {
             $this->saveNotFound($slug, $identifier);
@@ -93,7 +101,7 @@ class StoryRepository
         $this->cache->save(
             (string)$this->serializer->serialize([]),
             $identifier,
-            ["storyblok_slug_{$slug}"],
+            ["storyblok_slug_{$slug}", StoryCachePurger::TAG],
             self::NOT_FOUND_CACHE_LIFETIME
         );
     }

@@ -46,8 +46,10 @@ class Container extends \Magento\Framework\View\Element\Template implements Iden
     public function getIdentities(): array
     {
         // The bare tag lets a merged release, which does not list its stories, purge every story at once.
-        if (!empty($this->getSlug())) {
-            return ["storyblok_slug_{$this->getSlug()}", StoryCachePurger::TAG];
+        $slug = (string) $this->getSlug();
+        if ($slug !== '') {
+            // The full slug, store prefix included, is the one the publish webhook purges.
+            return ["storyblok_slug_{$this->storyRepository->fullSlug($slug)}", StoryCachePurger::TAG];
         } elseif (!empty($this->getData('story')['id'])) {
             return ["storyblok_{$this->getData('story')['id']}", StoryCachePurger::TAG];
         }

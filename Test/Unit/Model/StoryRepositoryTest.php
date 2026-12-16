@@ -23,6 +23,8 @@ class StoryRepositoryTest extends TestCase
 {
     private Client&MockObject $client;
     private CacheInterface&MockObject $cache;
+    private PrefixSlug&MockObject $prefixSlug;
+    private LoggerInterface&MockObject $logger;
     private StoryRepository $repository;
 
     protected function setUp(): void
@@ -31,8 +33,9 @@ class StoryRepositoryTest extends TestCase
         $clientFactory = $this->createMock(ClientFactory::class);
         $clientFactory->method('create')->willReturn($this->client);
         $this->cache = $this->createMock(CacheInterface::class);
-        $prefixSlug = $this->createMock(PrefixSlug::class);
-        $prefixSlug->method('__invoke')->willReturnArgument(0);
+        $this->prefixSlug = $this->createMock(PrefixSlug::class);
+        $this->prefixSlug->method('__invoke')->willReturnCallback(static fn (string $slug): string => "en/{$slug}");
+        $this->logger = $this->createMock(LoggerInterface::class);
         $spaceHash = $this->createMock(SpaceHashProvider::class);
         $spaceHash->method('getHash')->willReturn('space');
 
@@ -40,10 +43,10 @@ class StoryRepositoryTest extends TestCase
             $clientFactory,
             $this->cache,
             new Json(),
-            $prefixSlug,
+            $this->prefixSlug,
             $this->createMock(LinkRepository::class),
             $this->createMock(Config::class),
-            $this->createMock(LoggerInterface::class),
+            $this->logger,
             $spaceHash
         );
     }
@@ -52,9 +55,41 @@ class StoryRepositoryTest extends TestCase
     {
         $this->client->method('getStoryBySlug')->willThrowException(new ApiException('Not found', 404));
 
-        $this->cache->expects($this->once())->method('save')->with('[]', $this->anything(), ['storyblok_slug_about']);
+        $this->cache->expects($this->once())->method('save')
+            ->with('[]', $this->anything(), ['storyblok_slug_en/about', 'storyblok']);
 
         $this->assertSame([], $this->repository->getStoryBySlug('about'));
+    }
+
+    public function testFullSlugCarriesTheStorePrefix(): void
+    {
+        $this->assertSame('en/about', $this->repository->fullSlug('about'));
+    }
+
+    public function testStoryIsCachedWithTheTagAMergedReleasePurges(): void
+    {
+        $response = $this->createMock(Client::class);
+        $response->method('getBody')->willReturn(['story' => ['id' => 12]]);
+        $this->client->method('getStoryBySlug')->with('en/about')->willReturn($response);
+
+        $this->cache->expects($this->once())->method('save')
+            ->with($this->anything(), $this->anything(), ['storyblok_12', 'storyblok']);
+
+        $this->assertSame(['id' => 12], $this->repository->getStoryBySlug('about'));
+    }
+
+    public function testApiTokenIsNotLogged(): void
+    {
+        $this->client->method('getStoryBySlug')->willThrowException(
+            new ApiException('`GET https://api.storyblok.com/v2/cdn/stories/en/about?token=s3cret` resulted in 404', 404)
+        );
+
+        $this->logger->expects($this->once())->method('info')->with(
+            $this->logicalNot($this->stringContains('s3cret')),
+            ['code' => 404]
+        );
+
+        $this->repository->getStoryBySlug('about');
     }
 
     /**

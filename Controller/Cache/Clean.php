@@ -58,8 +58,9 @@ class Clean extends Action implements HttpPostActionInterface
 
         if (!$this->config->isWebhookSignatureValidationEnabled() || $this->isSignatureValid($request)) {
             if (isset($postContent['story_id'])) {
-                // The webhook names the story's full slug in brackets: "… published the Story Title (full/slug)"
-                preg_match('#\((.*?)\)#', (string) ($postContent['text'] ?? ''), $slug);
+                // The webhook names the story's full slug in the brackets that end the line, after a title that may
+                // hold brackets too: "… published the Story Title (full/slug)", then the story's URL on the next line
+                preg_match('/\(([^()]*)\)\s*$/m', (string) ($postContent['text'] ?? ''), $slug);
 
                 $this->storyCachePurger->purge(
                     [$postContent['story_id']],

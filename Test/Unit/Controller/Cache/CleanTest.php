@@ -59,6 +59,16 @@ class CleanTest extends TestCase
         $this->controller->execute();
     }
 
+    public function testSlugIsReadAfterATitleWithBrackets(): void
+    {
+        $body = str_replace('Story Test (test)', 'Story Sale (NL) (nl/sale)', $this->fixture());
+        $this->givenRequest($body, true);
+
+        $this->purger->expects($this->once())->method('purge')->with([12345678], ['nl/sale']);
+
+        $this->controller->execute();
+    }
+
     public function testPublishWithoutSlugPurgesByStoryId(): void
     {
         $this->givenRequest(json_encode(['text' => 'published', 'story_id' => 5]), true);
